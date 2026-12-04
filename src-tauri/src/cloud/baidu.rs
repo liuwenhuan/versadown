@@ -4156,11 +4156,25 @@ enum TransferTaskState {
 }
 
 type TransferTasks = std::collections::HashMap<String, TransferTaskState>;
+#[cfg(not(test))]
 static TRANSFER_TASKS: std::sync::Mutex<Option<TransferTasks>> = std::sync::Mutex::new(None);
 
+#[cfg(not(test))]
 fn with_transfer_tasks<R>(f: impl FnOnce(&mut TransferTasks) -> R) -> R {
     let mut guard = TRANSFER_TASKS.lock().unwrap_or_else(|e| e.into_inner());
     f(guard.get_or_insert_with(Default::default))
+}
+
+// Tests share fixture accounts and file ids and run in parallel, so each test
+// thread gets its own table; production keeps the process-wide one above.
+#[cfg(test)]
+thread_local! {
+    static TRANSFER_TASKS: std::cell::RefCell<TransferTasks> = std::cell::RefCell::default();
+}
+
+#[cfg(test)]
+fn with_transfer_tasks<R>(f: impl FnOnce(&mut TransferTasks) -> R) -> R {
+    TRANSFER_TASKS.with(|tasks| f(&mut tasks.borrow_mut()))
 }
 
 struct TransferAttempt {
