@@ -497,8 +497,12 @@ impl AuthSupervisor {
         store: &impl CredentialStore,
         provider: CloudProvider,
     ) -> Result<bool, CloudError> {
-        if !ProviderRegistry::global().get(provider).account
-            || self.record(store, provider)?.health == AuthHealth::Disconnected
+        if !store.session_loss_means_logged_out() || !ProviderRegistry::global().get(provider).account {
+            return Ok(false);
+        }
+        let record = self.record(store, provider)?;
+        if record.account_id.is_none()
+            || record.health == AuthHealth::Disconnected
             || store.load(provider.key())?.is_some()
         {
             return Ok(false);
@@ -1271,6 +1275,9 @@ impl CredentialStore for SessionSnapshot {
     }
     fn automatic_session_recovery(&self) -> bool {
         false
+    }
+    fn session_loss_means_logged_out(&self) -> bool {
+        self.store.session_loss_means_logged_out()
     }
 }
 

@@ -3,9 +3,27 @@ use std::cell::Cell;
 
 const BAIDU: CloudProvider = CloudProvider::Baidu;
 
-fn logged_in(provider: CloudProvider) -> (AuthSupervisor, MemoryCredentialStore) {
+/// A store like the Windows one: losing the session means being signed out.
+#[derive(Default)]
+struct LogoutOnLossStore(MemoryCredentialStore);
+impl CredentialStore for LogoutOnLossStore {
+    fn save(&self, key: &str, value: &[u8]) -> Result<(), CloudError> {
+        self.0.save(key, value)
+    }
+    fn load(&self, key: &str) -> Result<Option<Vec<u8>>, CloudError> {
+        self.0.load(key)
+    }
+    fn remove(&self, key: &str) -> Result<(), CloudError> {
+        self.0.remove(key)
+    }
+    fn session_loss_means_logged_out(&self) -> bool {
+        true
+    }
+}
+
+fn logged_in(provider: CloudProvider) -> (AuthSupervisor, LogoutOnLossStore) {
     let supervisor = AuthSupervisor::new(|| 100, || 30);
-    let store = MemoryCredentialStore::default();
+    let store = LogoutOnLossStore::default();
     store.save(provider.key(), b"session").unwrap();
     supervisor
         .ready(&store, provider, Some("owner".into()), Some(CloudAuthMethod::Web), None)
@@ -15,7 +33,7 @@ fn logged_in(provider: CloudProvider) -> (AuthSupervisor, MemoryCredentialStore)
 
 fn read(
     supervisor: &AuthSupervisor,
-    store: &MemoryCredentialStore,
+    store: &impl CredentialStore,
     provider: CloudProvider,
     recovered: &Cell<bool>,
 ) -> Result<(), CloudError> {
@@ -98,7 +116,7 @@ fn a_saved_password_keeps_session_recovery_for_providers_that_support_it() {
 fn providers_without_an_account_are_left_alone() {
     let provider = CloudProvider::Gofile;
     let supervisor = AuthSupervisor::new(|| 100, || 30);
-    let store = MemoryCredentialStore::default();
+    let store = LogoutOnLossStore::default();
     supervisor.ready(&store, provider, None, None, None).unwrap();
     let result = supervisor.maintain(&store, provider, None, true, || Ok(()));
     assert!(!matches!(result, Err(CloudError::NotAuthorized)));
@@ -135,7 +153,7 @@ impl driver::ProviderAuth for PasswordOnlyAuth {
 
 #[test]
 fn a_baidu_profile_on_the_login_page_still_tries_the_saved_password() {
-    let store = MemoryCredentialStore::default();
+    let store = LogoutOnLossStore::default();
     save_password_credential(&store, CloudPasswordCredential::new(BAIDU, "owner", "user", "secret")).unwrap();
     let mut auth = PasswordOnlyAuth { password_tried: Cell::new(false) };
     let result = recover_in_order(BAIDU, &store, &mut auth, true, || Err(CloudError::WebAuthorizationRequired));
@@ -150,4 +168,32 @@ fn only_the_passport_host_is_a_baidu_login_page() {
     assert!(!page("https://pan.baidu.com/disk/main"));
     assert!(!page("http://passport.baidu.com/v2/?login"));
     assert!(!page("https://passport.baidu.com.evil.test/"));
+}
+
+#[test]
+fn a_store_that_can_lose_a_session_keeps_the_cold_start_recovery() {
+    let supervisor = AuthSupervisor::new(|| 100, || 30);
+    let store = MemoryCredentialStore::default();
+    store.save(BAIDU.key(), b"session").unwrap();
+    supervisor
+        .ready(&store, BAIDU, Some("owner".into()), Some(CloudAuthMethod::Web), None)
+        .unwrap();
+    store.remove(BAIDU.key()).unwrap();
+    let recovered = Cell::new(false);
+    let _ = read(&supervisor, &store, BAIDU, &recovered);
+    assert!(recovered.get(), "the default store must still try to recover the account");
+    let record = supervisor.record(&store, BAIDU).unwrap();
+    assert_ne!(record.health, AuthHealth::Disconnected);
+    assert_eq!(record.account_id.as_deref(), Some("owner"));
+    assert!(!is_manually_disconnected(&store, BAIDU).unwrap());
+}
+
+#[test]
+fn a_record_without_an_account_is_not_an_orphan() {
+    let supervisor = AuthSupervisor::new(|| 100, || 30);
+    let store = LogoutOnLossStore::default();
+    let mut record = supervisor.record(&store, BAIDU).unwrap();
+    record.health = AuthHealth::NeedsSilentRelogin;
+    supervisor.save(&store, &record).unwrap();
+    assert!(!supervisor.is_orphaned_record(&store, BAIDU).unwrap());
 }
