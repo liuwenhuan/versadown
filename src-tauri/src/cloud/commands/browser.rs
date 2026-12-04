@@ -27,7 +27,7 @@ fn silent_wait_error(
         crate::cloud::diagnostics::record_note(
             provider.key(),
             "silent_login_page",
-            Some("passport.baidu.com"),
+            None,
             "login_required",
             "profile_not_signed_in",
         );
