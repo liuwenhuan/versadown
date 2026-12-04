@@ -53,6 +53,17 @@ impl DeferredMaintenanceFailure {
         }
     }
 
+    fn label(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+            Self::Store => "store",
+            Self::InvalidResponse => "invalid_response",
+            Self::Service => "service",
+            Self::XunleiMetadataExpired => "xunlei_metadata_expired",
+            Self::ProfilePending => "profile_pending",
+        }
+    }
+
     fn as_error(self) -> CloudError {
         match self {
             Self::Network => CloudError::Transport("连接失败".into()),
@@ -538,10 +549,7 @@ impl AuthSupervisor {
                 return Err(CloudError::WebAuthorizationRequired);
             }
             if record.next_allowed_attempt_at.is_some_and(|next| next > (self.clock)()) {
-                return Err(record.deferred_failure.map_or(
-                    CloudError::WebAuthorizationRequired,
-                    DeferredMaintenanceFailure::as_error,
-                ));
+                return Err(self.replay_deferred(&record));
             }
             if !auth_error && !self.is_due(store, provider)? {
                 return Ok(());
@@ -576,6 +584,24 @@ impl AuthSupervisor {
             }
         })
     }
+    /// The error a persisted failure stands for, replayed without any request.
+    fn replay_deferred(&self, record: &AuthMaintenanceRecord) -> CloudError {
+        let remaining = record
+            .next_allowed_attempt_at
+            .map_or(0, |next| next.saturating_sub((self.clock)()));
+        diagnostics::record_cooldown_replay(
+            record.provider.key(),
+            record.deferred_failure.map_or("none", DeferredMaintenanceFailure::label),
+            remaining,
+            record.consecutive_failures,
+            &format!("{:?}", record.health),
+        );
+        record.deferred_failure.map_or(
+            CloudError::WebAuthorizationRequired,
+            DeferredMaintenanceFailure::as_error,
+        )
+    }
+
     fn reserve_attempt(
         &self,
         store: &impl CredentialStore,
@@ -589,6 +615,13 @@ impl AuthSupervisor {
         // A process exit mid-request establishes a cooldown, never a rejection.
         record.deferred_failure = Some(DeferredMaintenanceFailure::Service);
         record.next_allowed_attempt_at = Some((self.clock)().saturating_add(delay));
+        diagnostics::record_note(
+            record.provider.key(),
+            "cooldown_set",
+            None,
+            "cooldown",
+            &format!("delay_secs={delay} consecutive_failures={}", record.consecutive_failures),
+        );
         self.save(store, record)
     }
 
@@ -612,6 +645,12 @@ impl AuthSupervisor {
         } else {
             AuthHealth::NeedsSilentRelogin
         };
+        diagnostics::record_cloud_error(
+            record.provider.key(),
+            "maintain_failure",
+            &format!("consecutive_failures={} health={:?}", record.consecutive_failures, record.health),
+            error,
+        );
         self.save(store, record)
     }
 
@@ -854,10 +893,7 @@ impl AuthSupervisor {
                             return Err(CloudError::WebAuthorizationRequired);
                         }
                         if !matches!(record.deferred_failure, Some(DeferredMaintenanceFailure::ProfilePending)) {
-                            return Err(record.deferred_failure.map_or(
-                                CloudError::WebAuthorizationRequired,
-                                DeferredMaintenanceFailure::as_error,
-                            ));
+                            return Err(self.replay_deferred(&record));
                         }
                         if record.consecutive_failures != ticket.failures
                             || record.next_allowed_attempt_at != ticket.next_allowed

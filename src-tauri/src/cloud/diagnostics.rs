@@ -75,7 +75,20 @@ impl DiagnosticsLog {
 /// (and in unit tests of other modules) recording is a no-op.
 pub(crate) fn init(data_dir: &Path) {
     let path = crate::startup_error::log_path(data_dir).with_file_name(LOG_FILE);
-    let _ = LOG.set(DiagnosticsLog::new(path, MAX_LOG_BYTES));
+    install(&LOG, path, MAX_LOG_BYTES);
+}
+
+/// Installs the log once and writes its `startup` line, so a missing file
+/// means "never initialised" rather than "no failures".
+fn install(slot: &OnceLock<DiagnosticsLog>, path: PathBuf, max_bytes: u64) -> bool {
+    if slot.set(DiagnosticsLog::new(path, max_bytes)).is_err() {
+        return false;
+    }
+    if let Some(log) = slot.get() {
+        let detail = format!("version={}", env!("CARGO_PKG_VERSION"));
+        log.write(&line(&timestamp_now(), "app", "init", None, "startup", &detail));
+    }
+    true
 }
 
 fn emit(line: impl FnOnce(&str) -> String) {
@@ -346,6 +359,10 @@ fn format_chain(layers: &[String]) -> String {
         layers.join(" <- ")
     }
 }
+
+#[path = "diagnostics_cloud_errors.rs"]
+mod cloud_errors;
+pub(crate) use cloud_errors::{record_cloud_error, record_cooldown_replay, record_ui_error};
 
 #[cfg(test)]
 #[path = "diagnostics_tests.rs"]

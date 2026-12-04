@@ -2,11 +2,15 @@ use super::*;
 
 // A failed IPC connection or local deadline does not establish that a provider rejected the login.
 pub(crate) fn browser_unavailable() -> QuarkError {
-    QuarkError::Transport("连接失败".into())
+    let error = QuarkError::Transport("连接失败".into());
+    crate::cloud::diagnostics::record_cloud_error("unknown", "browser_ipc", "reason=disconnected", &error);
+    error
 }
 
 fn browser_timeout() -> QuarkError {
-    QuarkError::Transport("连接超时".into())
+    let error = QuarkError::Transport("连接超时".into());
+    crate::cloud::diagnostics::record_cloud_error("unknown", "browser_ipc", "reason=timeout", &error);
+    error
 }
 
 fn browser_receive_error(error: std::sync::mpsc::RecvTimeoutError) -> QuarkError {
@@ -651,6 +655,12 @@ pub(crate) fn browser_password_login(
                     return Err(QuarkError::Provider(message));
                 }
                 Err(error) => {
+                    crate::cloud::diagnostics::record_cloud_error(
+                        provider.key(),
+                        "auto_login_validate",
+                        &format!("validation_stage={}", validation_stage.replace(' ', "_")),
+                        &error,
+                    );
                     // Only fixed stage/error labels are exposed. Never show
                     // response bodies, account names, passwords or cookies.
                     let reason = match &error {
