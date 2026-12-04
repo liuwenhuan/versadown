@@ -1832,6 +1832,11 @@ pub(crate) const BAIDU_AUTO_OPEN_LOGIN_JS: &str = include_str!("baidu-auto-open-
 pub(crate) fn is_authorization_page(url: &url::Url) -> bool {
     matches!(url.host_str(), Some("pan.baidu.com"))
 }
+/// Baidu's account sign-in lives on its own passport host; a profile that
+/// ends up there holds no valid login.
+pub(crate) fn is_login_page(url: &url::Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("passport.baidu.com")
+}
 const BAIDU_UPLOAD_BLOCK_SIZE: usize = 4 * 1024 * 1024;
 const BAIDU_LOCATEDOWNLOAD_SIGNING_SALT: &str = "ebrcUYiuxaZv2XGu7KIYKxUrqfnOfpDF";
 
