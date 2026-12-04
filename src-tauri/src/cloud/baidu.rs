@@ -1,5 +1,6 @@
 use super::{
     common::load_provider_session,
+    diagnostics,
     types::{encoded, required},
     BaiduUploadAuthStage, CloudAccount, CloudAuthMethod, CloudDirectory, CloudFile, CloudFileKind,
     CloudHttpRequest, CloudHttpResponse, CloudHttpTransport, CloudProvider, CloudShare,
@@ -3622,6 +3623,11 @@ fn baidu_upload_auth_error(stage: BaiduUploadAuthStage, error: QuarkError) -> Qu
     }
 }
 
+/// Fixed diagnostic label of the request that `baidu_json_at_stage` judges.
+fn baidu_json_stage(upload_stage: Option<BaiduUploadAuthStage>) -> String {
+    upload_stage.map_or_else(|| "api_json".to_owned(), |stage| format!("upload_{stage:?}").to_ascii_lowercase())
+}
+
 fn baidu_json_at_stage(
     response: &CloudHttpResponse,
     upload_stage: Option<BaiduUploadAuthStage>,
@@ -3636,6 +3642,7 @@ fn baidu_json_at_stage(
     let successful_http = (200..300).contains(&response.status);
     if !precreate && (matches!(response.status, 408 | 429) || response.status >= 500) {
         log_upload(None);
+        diagnostics::record_http_status("baidu", &baidu_json_stage(upload_stage), response.status, &response.body);
         return Err(QuarkError::Transport(format!("百度网盘暂时不可用（HTTP {}）", response.status)));
     }
     let precreate_rejection = |errno| QuarkError::BaiduUploadPrecreateRejected {
@@ -3644,6 +3651,7 @@ fn baidu_json_at_stage(
     };
     let value: Value = serde_json::from_str(&response.body).map_err(|_| {
         log_upload(None);
+        diagnostics::record_invalid_response("baidu", &baidu_json_stage(upload_stage), None, Some(response.status), None, &response.body);
         if precreate && !successful_http {
             precreate_rejection(None)
         } else if response.status == 401 {
@@ -4184,7 +4192,10 @@ fn share_json(response: &CloudHttpResponse) -> Result<Value, QuarkError> {
     let value: Value = match serde_json::from_str(&response.body) {
         Ok(value) => value,
         Err(_) if response.status == 401 => return Err(QuarkError::AuthorizationExpired),
-        Err(_) => return Err(QuarkError::InvalidResponse),
+        Err(_) => {
+            diagnostics::record_invalid_response("baidu", "share_json", None, Some(response.status), None, &response.body);
+            return Err(QuarkError::InvalidResponse);
+        }
     };
     if challenge(&value) {
         return Err(QuarkError::BaiduDriveVerificationRequired);
