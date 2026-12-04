@@ -13,6 +13,29 @@ fn browser_timeout() -> QuarkError {
     error
 }
 
+/// A hidden recovery window that is still waiting on the provider's login page
+/// reports that the user must sign in, not that the network timed out.
+fn silent_wait_error(
+    window: &tauri::WebviewWindow,
+    provider: CloudProvider,
+    error: std::sync::mpsc::RecvTimeoutError,
+) -> QuarkError {
+    if provider == CloudProvider::Baidu
+        && matches!(error, std::sync::mpsc::RecvTimeoutError::Timeout)
+        && window.url().is_ok_and(|url| baidu::is_login_page(&url))
+    {
+        crate::cloud::diagnostics::record_note(
+            provider.key(),
+            "silent_login_page",
+            Some("passport.baidu.com"),
+            "login_required",
+            "profile_not_signed_in",
+        );
+        return QuarkError::WebAuthorizationRequired;
+    }
+    browser_receive_error(error)
+}
+
 fn browser_receive_error(error: std::sync::mpsc::RecvTimeoutError) -> QuarkError {
     match error {
         std::sync::mpsc::RecvTimeoutError::Timeout => browser_timeout(),
@@ -337,7 +360,7 @@ fn capture_persistent_authorization(
     let result = (|| {
         ready
             .recv_timeout(std::time::Duration::from_secs(15))
-            .map_err(browser_receive_error)?;
+            .map_err(|error| silent_wait_error(&window, provider, error))?;
         let temporary = MemoryCredentialStore::default();
         // Tianyi's browser candidate and signed App credentials are separate
         // transports for the same account. Seed only the isolated validation
