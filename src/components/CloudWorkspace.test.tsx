@@ -206,6 +206,100 @@ it('retries only the affected account after an inconclusive startup check withou
   expect(client.beginCloudAuthorization).not.toHaveBeenCalled();
 });
 
+describe('failed account row sign out', () => {
+  async function renderRetryRow(feedbackHost?: HTMLElement) {
+    const client = createClient();
+    client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[1]]);
+    client.getCloudAccount.mockRejectedValue(new Error('续登失败'));
+    const view = render(<CloudWorkspace client={client} feedbackHost={feedbackHost} />);
+    const row = await findProviderRow('PikPak 网盘');
+    await within(row).findByText('检查失败');
+    return { client, row, view };
+  }
+
+  it('offers sign out on the failed row and restores authorization after confirming', async () => {
+    const user = userEvent.setup();
+    const { client, row } = await renderRetryRow();
+    await user.click(within(row).getByRole('button', { name: '退出登录' }));
+    const dialog = screen.getByRole('alertdialog', { name: '确认退出登录' });
+    expect(client.logoutCloud).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: '确认退出登录' }));
+    expect(client.logoutCloud).toHaveBeenCalledWith('pikpak');
+    expect(await within(row).findByText('未授权', { exact: true })).toBeVisible();
+    expect(within(row).queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument();
+    expect(row.querySelector('.vd-cloud-account-state')).not.toHaveAttribute('data-tooltip', '续登失败');
+    const authorization = await openAccount('PikPak 网盘');
+    expect(within(authorization).getByLabelText('密码')).toBeVisible();
+  });
+
+  it('does not sign out when the confirmation is cancelled', async () => {
+    const user = userEvent.setup();
+    const { client, row } = await renderRetryRow();
+    const logout = within(row).getByRole('button', { name: '退出登录' });
+    await user.click(logout);
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(client.logoutCloud).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(row.querySelector('.vd-cloud-account-state')).toHaveAttribute('data-tooltip', '续登失败');
+    expect(logout).toHaveFocus();
+  });
+
+  it('keeps recovery actions and sends sign-out errors to the fixed header feedback', async () => {
+    const user = userEvent.setup();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const { client, row, view } = await renderRetryRow(host);
+    client.logoutCloud.mockRejectedValue(new Error('退出失败原因'));
+    await user.click(within(row).getByRole('button', { name: '退出登录' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认退出登录' }));
+    expect(await within(host).findByRole('alert')).toHaveTextContent('退出失败原因');
+    expect(within(row).queryByRole('alert')).not.toBeInTheDocument();
+    expect(row.querySelector('.vd-cloud-account-state')).toHaveAttribute('data-tooltip', '退出失败原因');
+    expect(within(row).getByRole('button', { name: '重试' })).toBeEnabled();
+    expect(within(row).getByRole('button', { name: '退出登录' })).toBeEnabled();
+    view.unmount();
+    host.remove();
+  });
+
+  it('disables recovery actions while signing out and hides sign out during account loading', async () => {
+    const user = userEvent.setup();
+    const { client, row, view } = await renderRetryRow();
+    let finish!: () => void;
+    client.logoutCloud.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    await user.click(within(row).getByRole('button', { name: '退出登录' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认退出登录' }));
+    expect(within(row).getByRole('button', { name: '退出登录' })).toBeDisabled();
+    expect(within(row).getByRole('button', { name: '重试' })).toBeDisabled();
+    expect(within(row).getByRole('button', { name: '重新授权' })).toBeDisabled();
+    await act(async () => finish());
+    expect(await within(row).findByRole('button', { name: '授权' })).toBeEnabled();
+    view.unmount();
+
+    const slow = createClient();
+    slow.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[1]]);
+    slow.getCloudAccount.mockReturnValue(new Promise(() => {}));
+    render(<CloudWorkspace client={slow} />);
+    const pendingRow = await findProviderRow('PikPak 网盘');
+    expect(within(pendingRow).queryByRole('button', { name: '退出登录' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a fresh authorization when an earlier sign-out response arrives', async () => {
+    const user = userEvent.setup();
+    const { client, row, view } = await renderRetryRow();
+    let finish!: () => void;
+    client.logoutCloud.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    await user.click(within(row).getByRole('button', { name: '退出登录' }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '确认退出登录' }));
+    const fresh = { id: 'new', displayName: 'new-account', provider: 'pikpak', authMethod: 'web' } as const;
+    view.rerender(<CloudWorkspace client={client} authorizedAccount={fresh} />);
+    await act(async () => finish());
+    expect(within(row).getByText('new-account')).toBeVisible();
+    expect(within(row).getByText('已授权', { exact: true })).toBeVisible();
+    expect(within(row).getByRole('button', { name: '管理' })).toBeEnabled();
+  });
+});
+
 it.each(['credentials_expired', 'web_auth_required'])('offers the specified authorization action for startup %s', async code => {
   const client = createClient();
   client.getCloudProviderCatalog.mockResolvedValue([cloudCatalog[1]]);

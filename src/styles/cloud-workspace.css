@@ -15,7 +15,8 @@
 .vd-cloud-account-state { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vd-cloud-account-state[data-state="success"] { color: var(--vd-sage); }
 .vd-cloud-account-state[data-state="warning"] { color: var(--vd-warning); }
-.vd-cloud-account-actions { display: flex; align-items: center; gap: 6px; }
+.vd-cloud-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; }
+.vd-cloud-account-actions > button { white-space: nowrap; }
 .vd-cloud-account-actions > .vd-icon-button { width: 30px; height: 30px; }
 .vd-cloud-reorder { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; color: var(--vd-muted); cursor: grab; touch-action: none; font-size: 19px; user-select: none; }
 .vd-cloud-reorder:hover { background: var(--vd-active); }

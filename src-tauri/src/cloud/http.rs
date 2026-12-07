@@ -1,4 +1,4 @@
-use super::QuarkError;
+use super::{diagnostics, QuarkError};
 use crate::network_proxy::{published_task_route, ProxyRoute, TaskNetwork};
 use reqwest::cookie::CookieStore;
 use serde_json::Value;
@@ -218,13 +218,17 @@ impl ReqwestTransport {
         } else if let Some(proxy) = proxy {
             builder = builder.proxy(
                 reqwest::Proxy::all(proxy.as_str())
-                    .map_err(|_| QuarkError::Transport("代理配置无效".into()))?
+                    .map_err(|error| {
+                        diagnostics::record_transport("unknown", "proxy_config", &error);
+                        QuarkError::Transport("代理配置无效".into())
+                    })?
                     .no_proxy(proxy_bypass()),
             );
         }
-        builder
-            .build()
-            .map_err(|_| QuarkError::Transport("无法初始化 HTTPS 客户端".into()))
+        builder.build().map_err(|error| {
+            diagnostics::record_transport("unknown", "client_init", &error);
+            QuarkError::Transport("无法初始化 HTTPS 客户端".into())
+        })
     }
 
     fn explicit_cookie_client(
@@ -330,6 +334,7 @@ impl ReqwestTransport {
                 headers.push((name, value));
             }
         }
+        let host = diagnostics::host_of(&r.url);
         let mut sent_cookie = None;
         let client = if let Some(cookie) = explicit_cookie.as_deref() {
             let url = reqwest::Url::parse(&r.url).map_err(|_| QuarkError::InvalidResponse)?;
@@ -372,6 +377,7 @@ impl ReqwestTransport {
         }
         // URL-bearing errors may disclose signed credentials.
         let response = b.send().map_err(|e| {
+            diagnostics::record_transport("unknown", "request", &e);
             QuarkError::Transport(
                 if e.is_timeout() {
                     "连接超时"
@@ -385,6 +391,13 @@ impl ReqwestTransport {
         })?;
         if sent_cookie.is_some() && response.status().is_redirection() {
             // A first-hop cookie is not evidence of a redirected signing request.
+            diagnostics::record_note(
+                "unknown",
+                "request",
+                host.as_deref(),
+                "unexpected_redirect",
+                &format!("status={}", response.status().as_u16()),
+            );
             return Err(QuarkError::InvalidResponse);
         }
         let status = response.status().as_u16();
@@ -394,7 +407,25 @@ impl ReqwestTransport {
             .iter()
             .filter_map(|value| value.to_str().ok().map(str::to_owned))
             .collect();
-        let body = response.text().map_err(|_| QuarkError::InvalidResponse)?;
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let body = response.text().map_err(|error| {
+            diagnostics::record_transport("unknown", "read_body", &error);
+            QuarkError::InvalidResponse
+        })?;
+        if !body.trim().is_empty() && serde_json::from_str::<serde::de::IgnoredAny>(&body).is_err() {
+            diagnostics::record_invalid_response(
+                "unknown",
+                "http_response",
+                host.as_deref(),
+                Some(status),
+                content_type.as_deref(),
+                &body,
+            );
+        }
         Ok((
             CloudHttpResponse {
                 status,
@@ -416,6 +447,7 @@ impl CloudHttpTransport for ReqwestTransport {
 
     fn send_detailed(&self, r: CloudHttpRequest) -> Result<CloudHttpDetail, QuarkError> {
         use std::io::Read;
+        let host = diagnostics::host_of(&r.url);
         let mut builder = self.client()?.request(
             r.method.parse().map_err(|_| QuarkError::InvalidResponse)?,
             &r.url,
@@ -428,6 +460,7 @@ impl CloudHttpTransport for ReqwestTransport {
         }
         // URL-bearing errors may disclose signed credentials.
         let response = builder.send().map_err(|error| {
+            diagnostics::record_transport("unknown", "probe_request", &error);
             QuarkError::Transport(
                 if error.is_timeout() {
                     "连接超时"
@@ -463,7 +496,10 @@ impl CloudHttpTransport for ReqwestTransport {
             response
                 .take(DETAILED_BODY_LIMIT)
                 .read_to_end(&mut bytes)
-                .map_err(|_| QuarkError::InvalidResponse)?;
+                .map_err(|error| {
+                    diagnostics::record_error("unknown", "probe_read_body", host.as_deref(), "body_read", &error);
+                    QuarkError::InvalidResponse
+                })?;
             body = String::from_utf8_lossy(&bytes).into_owned();
         }
         Ok(CloudHttpDetail {
@@ -513,7 +549,10 @@ pub(crate) fn response_json(r: &CloudHttpResponse) -> Result<Value, QuarkError> 
     let v: Value = if r.body.is_empty() && (200..300).contains(&r.status) {
         serde_json::json!({})
     } else {
-        serde_json::from_str(&r.body).map_err(|_| QuarkError::InvalidResponse)?
+        serde_json::from_str(&r.body).map_err(|_| {
+            diagnostics::record_invalid_response("unknown", "response_json", None, Some(r.status), None, &r.body);
+            QuarkError::InvalidResponse
+        })?
     };
     let code = v
         .get("error_code")

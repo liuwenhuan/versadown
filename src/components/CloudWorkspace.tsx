@@ -4,7 +4,7 @@ import { accountRecoveryAction, CloudManager, CloudManagerClient, errorMessage }
 import { useTranslation } from '../i18n';
 import { cloudProviderLabel } from '../i18n/cloudProviderLabel';
 import { CloudAuthorizationDialog } from './CloudAuthorizationDialog';
-import { Icon, PageFeedback, useFeedback } from '../ui';
+import { Dialog, Icon, PageFeedback, useFeedback } from '../ui';
 
 export interface CloudWorkspaceProps {
   client: CloudManagerClient;
@@ -81,6 +81,9 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
   const [managedProvider, setManagedProvider] = useState<CloudProvider | null>(null);
   useEffect(() => { if (!visible) setManagedProvider(null); }, [visible]);
   const { feedback, publish, clear } = useFeedback();
+  const [logoutConfirmProvider, setLogoutConfirmProvider] = useState<CloudProvider | null>(null);
+  const [loggingOutProviders, setLoggingOutProviders] = useState<readonly CloudProvider[]>([]);
+  useEffect(() => { if (!visible || activePage !== 'management') setLogoutConfirmProvider(null); }, [visible, activePage]);
   const recoveryGeneration = useRef(0);
   const providerRevisions = useRef<Partial<Record<CloudProvider, number>>>({});
   const [visitedAccounts, setVisitedAccounts] = useState<ReadonlySet<string>>(() => new Set());
@@ -128,6 +131,34 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
 
   useEffect(() => { if (authorizedAccount && catalog.some(item => item.provider === authorizedAccount.provider)) acceptAccount(authorizedAccount); }, [authorizedAccount, catalog]);
 
+  async function logoutFromRetryRow(provider: CloudProvider) {
+    const generation = recoveryGeneration.current;
+    const revision = advanceProviderRevision(provider);
+    const isCurrent = () => generation === recoveryGeneration.current && revision === providerRevisions.current[provider];
+    setLogoutConfirmProvider(null);
+    setLoggingOutProviders(current => [...current, provider]);
+    clear();
+    try {
+      await client.logoutCloud(provider);
+      if (!isCurrent()) return;
+      removeAccount(provider);
+      setAccountErrors(current => {
+        const next = { ...current };
+        delete next[provider];
+        return next;
+      });
+      publish(t('ui.cloud.accountRemoved', { name: cloudProviderLabel(provider, t) }), 'success', { replace: true });
+    } catch (error) {
+      if (!isCurrent()) return;
+      const message = errorMessage(error, t('cloud.authorization.restoreSessionFailed'));
+      const network = typeof error === 'object' && error !== null && 'code' in error && error.code === 'network_error';
+      setAccountErrors(current => ({ ...current, [provider]: { action: 'retry', message, network } }));
+      publish(message, 'error', { replace: true });
+    } finally {
+      if (generation === recoveryGeneration.current) setLoggingOutProviders(current => current.filter(item => item !== provider));
+    }
+  }
+
   async function restoreProvider(provider: CloudProvider, generation = recoveryGeneration.current, reportResult = false) {
     const revision = advanceProviderRevision(provider);
     const isCurrent = () => generation === recoveryGeneration.current && revision === providerRevisions.current[provider];
@@ -170,6 +201,8 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
     setAccounts([]);
     setCatalog([]);
     setPendingProviders([]);
+    setLoggingOutProviders([]);
+    setLogoutConfirmProvider(null);
     onPageChange('management');
     void client.getCloudProviderCatalog().then((catalogProviders) => {
       if (generation !== recoveryGeneration.current) return;
@@ -314,6 +347,7 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
         const providerName = cloudProviderLabel(provider, t);
         const failure = accountErrors[provider];
         const pending = pendingProviders.includes(provider);
+        const loggingOut = loggingOutProviders.includes(provider);
         const account = accounts.find((item) => item.provider === provider);
         const state = pending ? 'working' : failure ? 'warning' : account ? 'success' : 'idle';
         const stateLabel = pending ? t('ui.cloud.checking')
@@ -331,15 +365,20 @@ export function CloudWorkspace({ authorizedAccount, visible = true, client, acti
           <span role="cell" className="vd-cloud-account-name" title={account?.displayName}>{account?.displayName || '—'}</span>
           <span role="cell" className="vd-cloud-account-state" data-state={state} data-tooltip={stateHint}>{stateLabel}</span>
           <span role="cell" className="vd-cloud-account-actions">
-            {failure?.action === 'retry' && <button type="button" className="vd-text-button" disabled={pending} onClick={() => void restoreProvider(provider, recoveryGeneration.current, true)}>{t('common.retryAction')}</button>}
-            <button type="button" className="vd-text-button" disabled={pending} onClick={() => setManagedProvider(provider)}>
+            {failure?.action === 'retry' && <button type="button" className="vd-text-button" disabled={pending || loggingOut} onClick={() => void restoreProvider(provider, recoveryGeneration.current, true)}>{t('common.retryAction')}</button>}
+            <button type="button" className="vd-text-button" disabled={pending || loggingOut} onClick={() => setManagedProvider(provider)}>
               {t(account ? 'ui.cloud.manageAccount' : failure ? 'ui.cloud.reauthorize' : 'ui.cloud.authorize')}
             </button>
+            {failure?.action === 'retry' && !pending && <button type="button" className="vd-text-button" disabled={loggingOut} onClick={() => setLogoutConfirmProvider(provider)}>{t('cloud.logout')}</button>}
             {account && <button type="button" className="vd-icon-button" aria-label={t('ui.cloud.openDrive', { name: providerName })} data-tooltip={t('cloud.action.open')} onClick={() => onPageChange(provider)}><Icon name="folder" size={16}/></button>}
           </span>
         </div>;
       })}</div></div>
     </section>}
+    <Dialog open={visible && activePage === 'management' && logoutConfirmProvider !== null} role="alertdialog" className="vd-cloud-confirm" title={t('cloud.confirmAction', { action: t('cloud.logout') })} onClose={() => setLogoutConfirmProvider(null)}
+      footer={<><button type="button" className="secondary" onClick={() => setLogoutConfirmProvider(null)}>{t('dialog.cancel')}</button><button type="button" className="danger-button" onClick={() => { if (logoutConfirmProvider) void logoutFromRetryRow(logoutConfirmProvider); }}>{t('cloud.confirmAction', { action: t('cloud.logout') })}</button></>}>
+      <p>{t('cloud.logoutWarning')}</p>
+    </Dialog>
     {managedDescriptor && <CloudAuthorizationDialog descriptor={managedDescriptor} client={client} initialAccount={accounts.find(account => account.provider === managedProvider)}
       recoveryAuthorization={accountErrors[managedDescriptor.provider]?.action === 'expired' ? 'expired' : accountErrors[managedDescriptor.provider]?.action === 'web' ? 'web' : undefined}
       onClose={() => setManagedProvider(null)} onAuthorized={account => { acceptAccount(account); setManagedProvider(null); publish(t('ui.cloud.accountReady', { name: cloudProviderLabel(account.provider, t) }), 'success', { replace: true }); }}
