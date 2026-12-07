@@ -86,7 +86,11 @@ impl WindowFrame {
                     height,
                     diameter,
                 } => {
-                    let region = CreateRoundRectRgn(0, 0, width, height, diameter, diameter);
+                    // GDI's rounded region is one pixel smaller at the right and
+                    // bottom than the supplied bounds. Include the final row and
+                    // column of the HWND without changing its corner radius.
+                    let region =
+                        CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
                     if region.0.is_null() {
                         false
                     } else if SetWindowRgn(hwnd, Some(region), true) != 0 {
@@ -126,7 +130,7 @@ mod tests {
     use windows::{
         core::w,
         Win32::{
-            Graphics::Gdi::{CreateRectRgn, GetWindowRgn, PtInRegion},
+            Graphics::Gdi::{CreateRectRgn, GetRgnBox, GetWindowRgn, PtInRegion},
             UI::WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE,
                 SWP_NOZORDER, WINDOW_EX_STYLE, WS_POPUP,
@@ -171,6 +175,12 @@ mod tests {
             }
             frame.sync(hwnd);
             assert_ne!(unsafe { GetWindowRgn(hwnd, region) }.0, 0);
+            let mut bounds = RECT::default();
+            assert_ne!(unsafe { GetRgnBox(region, &mut bounds) }.0, 0);
+            assert_eq!(
+                (bounds.left, bounds.top, bounds.right, bounds.bottom),
+                (0, 0, width, height)
+            );
             for (x, y) in [
                 (0, 0),
                 (width - 1, 0),
@@ -185,7 +195,10 @@ mod tests {
                 (width / 2, 0),
                 (width / 2, height - 1),
             ] {
-                assert!(unsafe { PtInRegion(region, x, y) }.as_bool());
+                assert!(
+                    unsafe { PtInRegion(region, x, y) }.as_bool(),
+                    "missing edge pixel at ({x}, {y}) in a {width}x{height} window"
+                );
             }
         }
         unsafe {
