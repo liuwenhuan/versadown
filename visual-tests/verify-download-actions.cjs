@@ -73,6 +73,90 @@ const rowAppearance = row => row.evaluate(element => {
   return [style.backgroundColor, style.borderBottomColor, style.borderRadius];
 });
 
+async function columnWidths(row) {
+  return row.evaluate(node => [...node.children].map(cell => cell.getBoundingClientRect().width));
+}
+
+async function verifyResizableColumns(page, header, sampleRow, sizeValue, actions) {
+  const original = await columnWidths(header);
+  const [name, size] = await header.getByRole('separator').all();
+  assert.equal(await name.getAttribute('aria-valuenow'), '40');
+  const total = original.reduce((sum, width) => sum + width, 0);
+  assert.ok(Math.abs(original[1] / total - .20) < .01);
+  assert.ok(Math.abs(original[2] / total - .40) < .01);
+  assert.deepEqual(await columnWidths(sampleRow), original);
+  const handle = await geometry(name);
+  const sizeLabel = await geometry(header.locator(':scope > :nth-child(2) button'));
+  const sizeTextLeft = await sizeValue.evaluate(value => value.getBoundingClientRect().left);
+  assert.ok(sizeLabel.x - (handle.x + handle.width / 2) >= 7, 'the divider leaves space before the size label');
+  assert.ok(Math.abs(sizeTextLeft - sizeLabel.x) < 1, 'the size value aligns with its header');
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 32, y + 16, { steps: 4 });
+  await page.mouse.up();
+  const resized = await columnWidths(header);
+  assert.ok(resized[0] - original[0] >= 31, 'name can expand even when the size column reaches its minimum');
+  assert.deepEqual(await columnWidths(sampleRow), resized);
+  assert.equal(await page.locator('.task-drag-preview, .cloud-provider-drag-preview').count(), 0);
+  await page.mouse.move(x + 100, y + 16, { steps: 2 });
+  assert.deepEqual(await columnWidths(header), resized, 'the drag ends when the pointer is released');
+  await size.press('ArrowRight');
+  const widerSize = await columnWidths(header);
+  assert.ok(widerSize[1] > resized[1] && widerSize[2] < resized[2]);
+  await size.press('ArrowLeft');
+  const narrowed = await columnWidths(header);
+  assert.ok(narrowed[1] >= 132 && narrowed[2] >= 176);
+
+  await page.mouse.move(3, 3);
+  assert.ok(await sizeValue.evaluate(value => value.scrollWidth <= value.clientWidth + 1 &&
+    value.getBoundingClientRect().right <= value.parentElement.getBoundingClientRect().right + 1));
+  await sampleRow.hover();
+  const sizeCell = await geometry(sizeValue.locator('..'));
+  for (const button of await actions.getByRole('button').all()) {
+    const bounds = await geometry(button);
+    assert.ok(bounds.x >= sizeCell.x && bounds.x + bounds.width <= sizeCell.x + sizeCell.width);
+  }
+
+  await name.dblclick();
+  assert.deepEqual(await columnWidths(header), original);
+}
+
+async function sampleVerticalColors(page, x, top, bottom) {
+  const strip = await page.screenshot({ clip: { x, y: top, width: 1, height: bottom - top + 1 } });
+  return page.evaluate(async (dataUrl) => {
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const pixel = y => Array.from(context.getImageData(0, y, 1, 1).data);
+    return [pixel(0), pixel(image.height - 1)];
+  }, `data:image/png;base64,${strip.toString('base64')}`);
+}
+
+async function assertContinuousWorkspaceSurface(page) {
+  const header = await geometry(page.locator('.workspace-header'));
+  const x = Math.floor(header.x + header.width * 0.65);
+  const seam = Math.floor(header.y + header.height);
+  const [above, below] = await sampleVerticalColors(page, x, seam - 5, seam + 5);
+  assert.deepEqual(above, below, 'the window-control strip and right-hand content share one surface');
+}
+
+async function assertSidebarTopLight(page) {
+  const sidebar = await geometry(page.locator('.workspace-sidebar'));
+  const brand = await geometry(page.locator('.workspace-sidebar .brand'));
+  const window = await geometry(page.locator('.v009-workspace'));
+  const x = Math.floor(sidebar.x + Math.min(window.width * 0.10, sidebar.width - 10));
+  const [above, below] = await sampleVerticalColors(page, x, Math.floor(brand.y - 4), Math.floor(brand.y + brand.height - 2));
+  const brightness = color => color[0] + color[1] + color[2];
+  assert.ok(brightness(above) > brightness(below), 'the reflection above the sidebar wordmark is visible');
+}
+
 async function verify(page, url, { theme, width }) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -85,6 +169,8 @@ async function verify(page, url, { theme, width }) {
   const brand = await geometry(page.getByRole('img', { name: 'VersaDown' }));
   assert.deepEqual([brand.width, brand.height], [108, 25]);
   assert.equal((await geometry(page.locator('.workspace-header'))).height, 40);
+  await assertContinuousWorkspaceSurface(page);
+  await assertSidebarTopLight(page);
   const topActions = await geometry(page.locator('.workspace-top-actions'));
   assert.ok(topActions.y > 40 && topActions.x + topActions.width <= width);
   const bulkControls = [
@@ -112,7 +198,7 @@ async function verify(page, url, { theme, width }) {
   const bt = row(page, 'visual-bt');
   assert.equal(await bt.getByRole('cell').count(), 3);
   const nameWidth = (await geometry(bt.locator('.task-name'))).width;
-  assert.ok(Math.abs(nameWidth / (await geometry(bt)).width - .2) < .01);
+  assert.ok(Math.abs(nameWidth / (await geometry(bt)).width - .40) < .01);
   const longName = '跨平台交付清单'.repeat(12) + '.zip';
   await page.evaluate(name => window.__VD_VISUAL_FIXTURE__.patchTask('visual-http', { name }), longName);
   const longTitle = row(page, 'visual-http').getByTitle(longName);
@@ -124,6 +210,9 @@ async function verify(page, url, { theme, width }) {
   const readTaskOrder = () => tasks.evaluateAll(rows => rows.map(row => row.dataset.taskId));
   const taskOrder = await readTaskOrder();
   const queueHeader = page.locator('.queue-heading');
+  const queueSample = row(page, 'visual-http');
+  await verifyResizableColumns(page, queueHeader, queueSample, queueSample.locator('.task-size-value'), queueSample.locator('.task-actions'));
+  await page.mouse.move(3, 3);
   const queueViewport = page.locator('.queue-area');
   const queueViewportLayout = await geometry(queueViewport);
   const queueHeaderAppearance = await headerAppearance(queueHeader);
@@ -183,6 +272,11 @@ async function verify(page, url, { theme, width }) {
     geometry(transferState), geometry(transfer.getByRole('progressbar')),
   ]);
   await transfer.locator('.task-status-extra').waitFor();
+  await page.evaluate(() => window.__VD_VISUAL_FIXTURE__.patchTask('visual-http', { eta_seconds: 512 }));
+  await page.waitForFunction(() => document.querySelector('.task-row[data-task-id="visual-http"] .task-state')?.title.includes('剩余'));
+  assert.equal(await transfer.locator('.progress-number').textContent(), '68%');
+  assert.ok(await transfer.locator('.task-status-cell').evaluate(cell =>
+    [...cell.querySelectorAll('.task-state, .progress-number, .task-status-extra')].every(value => value.scrollWidth <= value.clientWidth + 1)));
   const downloadingLayout = await transferLayout();
   for (const [action, label] of [['暂停', '已暂停'], ['继续', '下载中']]) {
     await transfer.locator('.kind-icon').hover();
@@ -297,8 +391,15 @@ async function verify(page, url, { theme, width }) {
   await page.getByRole('button', { name: '我的网盘', exact: true }).click();
   const accounts = page.getByRole('table', { name: /网盘账号/ });
   await accounts.waitFor();
+  await assertContinuousWorkspaceSurface(page);
   await assertLucideIcons(page);
   assert.deepEqual(await accounts.getByRole('columnheader').allTextContents(), ['服务商', '大小', '账号信息']);
+  const overview = page.getByRole('region', { name: '网盘管理' });
+  const overviewRows = overview.locator('.vd-cloud-account-title, .vd-cloud-account-toolbar, .vd-cloud-account-columns');
+  assert.deepEqual(await overviewRows.evaluateAll(rows => rows.map(row => getComputedStyle(row).borderBottomWidth)), ['1px', '1px', '1px']);
+  assert.deepEqual(await geometry(overview.locator('.vd-cloud-account-title')), queueLayout[0]);
+  assert.deepEqual(await geometry(overview.locator('.vd-cloud-account-toolbar')), queueLayout[1]);
+  assert.equal(await overview.getByRole('button', { name: '刷新所有网盘状态' }).isEnabled(), true);
   assert.deepEqual(await geometry(accounts.locator('.vd-cloud-account-columns')), queueLayout[2]);
   assert.deepEqual(await headerAppearance(accounts.locator('.vd-cloud-account-columns')), queueHeaderAppearance);
   const providers = accounts.locator('[data-cloud-provider]');
@@ -325,6 +426,7 @@ async function verify(page, url, { theme, width }) {
   await account.getByRole('button', { name: /打开.*夸克/ }).click();
   const folder = page.locator('[data-cloud-file-row]').filter({ has: page.getByRole('button', { name: '设计资料', exact: true }) });
   await folder.waitFor();
+  await assertContinuousWorkspaceSurface(page);
   await assertLucideIcons(page);
   const driveLayout = () => Promise.all([
     geometry(page.locator('.vd-cloud-drive-tabs')), geometry(page.locator('.cloud-filebar')),
@@ -333,6 +435,9 @@ async function verify(page, url, { theme, width }) {
   const withoutSelection = await driveLayout();
   assert.deepEqual(await headerAppearance(page.locator('.cloud-columns')), queueHeaderAppearance);
   assert.deepEqual(await geometry(page.locator('.cloud-list--list')), queueViewportLayout);
+  const driveFile = page.locator('[data-cloud-file-row]').filter({ hasText: '产品说明.pdf' });
+  await verifyResizableColumns(page, page.locator('.cloud-columns'), driveFile, driveFile.locator('.cloud-size-value'), driveFile.locator('.vd-cloud-row-actions'));
+  assert.ok(await driveFile.locator('.cloud-file-modified').evaluate(date => date.scrollWidth <= date.clientWidth + 1));
   await folder.hover();
   assert.deepEqual(await rowAppearance(folder), queueHoverAppearance);
   const quickActions = folder.locator('.vd-cloud-row-actions').getByRole('button');
@@ -380,6 +485,17 @@ async function verify(page, url, { theme, width }) {
   assert.equal((await callArgs(page, 'cloud_list_directory')).at(-1).parentId, 'visual-folder');
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await assertContinuousWorkspaceSurface(page);
+  if (theme === 'silver' && width === 960) {
+    for (const swatch of await page.locator('.vd-theme-swatches [data-theme-value]').all()) {
+      await swatch.click();
+      await page.mouse.move(3, 3);
+      await assertContinuousWorkspaceSurface(page);
+      await assertSidebarTopLight(page);
+    }
+    await page.locator('.vd-theme-swatches [data-theme-value="silver"]').click();
+    await page.mouse.move(3, 3);
+  }
   await page.getByRole('button', { name: '下载与传输', exact: true }).click();
   await page.getByRole('combobox', { name: '下载位置选项' }).click();
   const settingsFolders = page.getByRole('listbox', { name: '下载位置选项' });
@@ -392,6 +508,8 @@ async function verify(page, url, { theme, width }) {
   await assertLucideIcons(page);
   const settings = await geometry(page.locator('.settings-panel'));
   assert.ok(settings.x + settings.width <= width);
+  await page.getByRole('button', { name: '关于', exact: true }).click();
+  await assertContinuousWorkspaceSurface(page);
   assert.deepEqual(errors, []);
   console.log(`PASS ${theme} ${width}×640 · queue, drawer, private and standard submission, code continuation, cloud selection, settings`);
 }

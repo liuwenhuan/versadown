@@ -9,7 +9,18 @@ body:has(.native-windows-frame) { clip-path: none; }
 .v009-workspace { position: relative; display: grid; grid-template-columns: 170px minmax(0,1fr); min-width: 960px; min-height: 640px; width: 100vw; height: 100vh; padding: 0; gap: 0; overflow: hidden; background: linear-gradient(var(--vd-window-surface), var(--vd-window-surface)), var(--vd-canvas); color: var(--vd-text); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; border: 0; border-radius: var(--vd-frame-radius); }
 .v009-workspace::after { content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none; border: 1px solid var(--vd-window-edge); border-radius: inherit; }
 .native-windows-frame::after { content: none; }
-.v009-workspace::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 128px 230px at 4% 61%, rgb(var(--vd-light-rgb) / .70), transparent 82%), radial-gradient(ellipse 130px 170px at 13% 91%, rgb(var(--vd-light-hot-rgb) / .7), transparent 82%); opacity: var(--vd-light-strength); }
+.v009-workspace::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 128px 230px at 4% 61%, rgb(var(--vd-light-rgb) / .90), rgb(var(--vd-light-rgb) / .45) 46%, transparent 82%),
+    radial-gradient(ellipse 130px 170px at 13% 91%, rgb(var(--vd-light-hot-rgb) / .86), transparent 82%),
+    radial-gradient(ellipse 190px 112px at 10% 8%, rgb(255 255 255 / .90), transparent 76%);
+  filter: blur(22px);
+  opacity: var(--vd-light-strength);
+}
 .workspace-sidebar { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; background: var(--vd-nav-surface); border-right: 1px solid var(--vd-shine); backdrop-filter: blur(22px) saturate(118%); }
 .v009-workspace .brand { display: flex; align-items: center; gap: 9px; height: 100px; min-height: 100px; margin: 0 13px 0 19px; padding-top: 16px; width: auto; flex: none; }
 .v009-workspace .brand strong { font-size: 15px; font-weight: 600; letter-spacing: -.03em; }
@@ -43,7 +54,7 @@ body:has(.native-windows-frame) { clip-path: none; }
 .v009-workspace .window-controls button:hover { background: var(--vd-active); }
 .v009-workspace .window-controls .window-close:hover { background: var(--vd-private-hover); color: var(--vd-danger); }
 .workspace-content { flex: 1; min-width: 0; min-height: 0; isolation: isolate; overflow: hidden; }
-.workspace-content > :is(.view-panel, .downloads-view) { height: 100%; min-height: 0; padding: 0 26px; }
+.workspace-content > :is(.view-panel, .downloads-view) { height: 100%; min-height: 0; padding: 0 26px; background: transparent; }
 .workspace-content > .view-panel { overflow: auto; }
 .workspace-content > .downloads-view { display: flex; flex-direction: column; gap: 0; }
 .v009-workspace .download-tabs { display: flex; align-items: center; gap: 14px; height: 38px; min-height: 38px; flex: 0 0 38px; padding: 0; margin: 0; border: 0; border-bottom: 1px solid var(--vd-line); background: transparent; box-shadow: none; }
@@ -114,6 +125,7 @@ body:has(.native-windows-frame) { clip-path: none; }
 
 /* V019 desktop frame and the four queue layers. */
 html {
+  --vd-size-column-inset: 8px;
   --vd-row-hover: color-mix(in srgb, var(--vd-accent) 9%, transparent);
   --vd-row-selection: color-mix(in srgb, var(--vd-cta) 26%, var(--vd-paper));
   --vd-row-divider: color-mix(in srgb, var(--vd-text) 12%, var(--vd-row-selection));
@@ -133,6 +145,7 @@ html:is([data-theme="black"], [data-theme="graphite"], [data-theme="emerald"], [
   font-weight: 400;
 }
 .vd-workspace-table-header > * { min-width: 0; }
+.vd-workspace-table-header > :nth-child(2) { padding-inline: var(--vd-size-column-inset) 0; }
 .vd-workspace-table-header > :is(:first-child, :last-child) { padding-inline: 10px; }
 .vd-workspace-table-header button { display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px; width: auto; height: 32px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; white-space: nowrap; }
 .vd-workspace-table-header button:is(:hover, :focus-visible) { color: var(--vd-accent); }
@@ -177,3 +190,26 @@ html:is([data-theme="black"], [data-theme="graphite"], [data-theme="emerald"], [
 }
 .workspace-top-actions .open-new:hover:enabled,
 .composer-start-split > .vd-primary:hover:enabled { background: var(--vd-cta-hover); }
+
+/* Downloads and cloud files share the default columns, with local overrides on resize. */
+.queue-table, .cloud-list--list { --vd-workspace-table-columns: 40% 20% minmax(0, 1fr); }
+.vd-resizable-header > span { position: relative; display: flex; align-items: center; height: 100%; }
+.vd-resizable-header > span > button { max-width: 100%; }
+.vd-column-resize {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-end: -5px;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.vd-column-resize::before {
+  content: '';
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 4px;
+  width: 1px;
+  background: var(--vd-line);
+}
+.vd-column-resize:is(:hover, :focus-visible, :active)::before { background: var(--vd-accent); }
