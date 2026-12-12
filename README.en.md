@@ -6,7 +6,7 @@
 
 VersaDown is a local-first desktop download client for Windows, macOS, and Linux. Open **New download** to add regular files, magnet links or torrents, video pages, and cloud-drive share links. Choose what to download and where to save it, then manage everything in the same task list.
 
-[Official website](https://www.versadown.com/) · [Download](https://github.com/liuwenhuan/versadown/releases/latest) · [Getting started (中文)](docs/getting-started.md) · [CLI and MCP (中文)](docs/cli.md) · [Report an issue](https://github.com/liuwenhuan/versadown/issues)
+[Official website](https://www.versadown.com/) · [Download](https://github.com/liuwenhuan/versadown/releases/latest) · [Getting started](docs/getting-started.en.md) · [CLI and MCP](docs/cli.en.md) · [Report an issue](https://github.com/liuwenhuan/versadown/issues)
 
 ![VersaDown V019 downloads with status filters, showing each task's name, size, progress, and speed](docs/screenshots/v019/en/downloads.png)
 
@@ -20,7 +20,7 @@ These instructions cover the **V019 interface**. The screenshots show the app wi
 | macOS 12+ · Apple Silicon / Intel | `.dmg` for your Mac's architecture | Drag `VersaDown.app` into Applications. |
 | Linux · x86_64 | `.deb`, `.rpm`, `.AppImage` | Choose the package for your distribution or run the AppImage. |
 
-The packages include the download engine and the components that extract and merge video streams. You can use them without installing yt-dlp or FFmpeg separately. Set the default save location in **Settings → Downloads & transfers** and choose your language and appearance in **Settings → General**. To run from source, see [Development and builds (中文)](docs/development.md).
+The packages include the download engine and the components that extract and merge video streams. You can use them without installing yt-dlp or FFmpeg separately. Set the default save location in **Settings → Downloads & transfers** and choose your language and appearance in **Settings → General**. To run from source, see [Development and builds](docs/development.en.md).
 
 ## Start with a link
 
@@ -41,7 +41,7 @@ In **Downloads**, hover over a task row to reveal start, pause, and more actions
 
 </details>
 
-See [Getting started (中文)](docs/getting-started.md) for cloud-drive authorization, recovering failed downloads, common settings, and private tasks.
+See [Getting started](docs/getting-started.en.md) for cloud-drive authorization, recovering failed downloads, common settings, and private tasks.
 
 ## What you can download
 
@@ -80,7 +80,7 @@ Paste an article link such as `mp.weixin.qq.com/s/…` into **New download**. VD
 | Embedded WeChat Channels video | VD cannot extract it from the article URL. It may report that no native video was found even when the video plays in WeChat. |
 | Embedded Tencent Video, live streams, and live replays | Unsupported through the article downloader. |
 
-If WeChat restricts access or asks you to verify your identity, open the original article from the parsed results to check it. Download only videos you have permission to save. See [WeChat article videos (中文)](docs/wechat-video.md) for details.
+If WeChat restricts access or asks you to verify your identity, open the original article from the parsed results to check it. Download only videos you have permission to save. See [WeChat article videos](docs/wechat-video.en.md) for details.
 
 ![WeChat Official Account article link on the left and video resolution choices on the right](docs/screenshots/v019/en/wechat-article-video.png)
 
@@ -115,7 +115,7 @@ Open **Settings → Advanced & diagnostics → Agent access**, turn on **Allow l
 
 The CLI and MCP start the background host as needed. The VD window asks for confirmation when an operation needs local file access or cloud account authorization. A desktop environment is required. Headless servers and remote MCP deployments are unsupported.
 
-[Setup walkthrough, command examples, and tool reference (中文)](docs/cli.md)
+[Setup walkthrough, command examples, and tool reference](docs/cli.en.md)
 
 ## Data, privacy, and updates
 
@@ -129,10 +129,10 @@ VD checks the official website for version information in the background after l
 
 VD uses Tauri 2, React, TypeScript, and Rust. The desktop UI runs in the system WebView. File and media downloads use aria2-next, a Rust FTP engine, and tools including yt-dlp and FFmpeg.
 
-- [Getting started (中文)](docs/getting-started.md) covers the updated interface, downloading, cloud drives, and settings.
-- [CLI and MCP (中文)](docs/cli.md) covers Agent setup, commands, resuming after authorization, and looking up results.
-- [Development and builds (中文)](docs/development.md) covers environment setup, platform builds, and verification.
-- [Development and verification guidelines (中文)](AGENTS.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [Getting started](docs/getting-started.en.md) covers the updated interface, downloading, cloud drives, and settings.
+- [CLI and MCP](docs/cli.en.md) covers Agent setup, commands, resuming after authorization, and looking up results.
+- [Development and builds](docs/development.en.md) covers environment setup, platform builds, and verification.
+- [Development and verification guidelines](AGENTS.en.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 - For [issues and suggestions](https://github.com/liuwenhuan/versadown/issues), include the app version, your operating system, and steps to reproduce the issue.
 
 ## Community
